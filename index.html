@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VLESS REALITY link checker: decode and validate a vless:// share link</title>
+<meta name="description" content="Paste a vless:// link: see every field (pbk, sid, sni, fp, flow, type), catch the mistakes that break REALITY (wrong key length, odd shortId, Vision over the wrong transport) and get the matching Xray outbound JSON. Runs in your browser.">
+<link rel="canonical" href="https://ricco020.github.io/vless-reality-link-checker/">
+<style>
+:root{--bg:#0f1720;--panel:#16212d;--ink:#e6edf3;--muted:#8fa1b3;--line:#2a3a4b;--ok:#5fd38d;--bad:#ff7a6b;--warn:#f2c94c;--accent:#7cc4ff}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1200px 500px at 80% -10%,#1d3147 0,transparent 60%),var(--bg);color:var(--ink);font:16px/1.6 "Source Serif 4","Charter","Bitstream Charter",serif}
+main{max-width:820px;margin:0 auto;padding:2rem 1.1rem 3rem}
+h1{font:700 1.7rem/1.2 "JetBrains Mono","DejaVu Sans Mono",monospace;letter-spacing:-.02em;margin:.2rem 0 .8rem}
+h1 span{color:var(--accent)}
+h2{font:600 1.05rem "JetBrains Mono","DejaVu Sans Mono",monospace;margin:2rem 0 .5rem;color:var(--accent)}
+p{margin:.6rem 0}
+.note{color:var(--muted);font-size:.93rem}
+textarea{width:100%;min-height:7rem;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:.7rem;font:13.5px/1.45 "JetBrains Mono","DejaVu Sans Mono",monospace;word-break:break-all}
+textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
+button{font:600 .95rem "JetBrains Mono","DejaVu Sans Mono",monospace;padding:.55rem .9rem;margin:.7rem .5rem 0 0;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:#06121e;cursor:pointer}
+button.alt{background:transparent;color:var(--accent)}
+table{width:100%;border-collapse:collapse;margin:.8rem 0;font-size:.92rem}
+th,td{border-bottom:1px solid var(--line);padding:.4rem .45rem;text-align:left;vertical-align:top}
+td code{word-break:break-all}
+code,pre{font-family:"JetBrains Mono","DejaVu Sans Mono",monospace}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:.8rem;overflow-x:auto;font-size:.82rem}
+ul.v{list-style:none;padding:0}ul.v li{padding:.35rem .6rem;margin:.3rem 0;border-left:3px solid var(--line);background:var(--panel);border-radius:0 6px 6px 0}
+li.bad{border-color:var(--bad)}li.warn{border-color:var(--warn)}li.ok{border-color:var(--ok)}
+li b{font-family:"JetBrains Mono","DejaVu Sans Mono",monospace;font-size:.85rem}
+.bad b{color:var(--bad)}.warn b{color:var(--warn)}.ok b{color:var(--ok)}
+a{color:var(--accent)}
+footer{margin-top:2.5rem;color:var(--muted);font-size:.88rem;border-top:1px solid var(--line);padding-top:1rem}
+</style>
+</head>
+<body><main>
+<h1>VLESS <span>REALITY</span> link checker</h1>
+<p>A <code>vless://</code> share link packs a whole client config into one line. When REALITY refuses to connect, the cause is often one parameter: a public key copied with a character missing, a <code>sid</code> with an odd number of hex digits, or the Vision flow on a transport that does not support it. Paste the link to see every field decoded and checked.</p>
+<p class="note">Runs entirely in this page: no upload, no analytics, no request leaves your browser. The UUID in a link is a credential, so you can replace it with any other UUID before pasting: the checks do not depend on it.</p>
+<label for="link"><strong>vless:// link</strong></label>
+<textarea id="link" spellcheck="false" placeholder="vless://UUID@203.0.113.10:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.example.com&fp=chrome&pbk=...&sid=6ba85179e30d4fc2&type=tcp#my-server"></textarea>
+<button id="go">Check link</button><button class="alt" id="demo">Load an example</button>
+<div id="out"></div>
+
+<h2>What is checked</h2>
+<ul>
+<li><code>pbk</code>: the server's X25519 public key, base64url without padding, 43 characters that decode to 32 bytes. A truncated key is the most common copy-paste fault.</li>
+<li><code>sid</code>: a REALITY shortId is hexadecimal, an even number of digits, 16 at most. It must match one of the server's <code>shortIds</code> (an empty one only works if the server lists <code>""</code>).</li>
+<li><code>sni</code>: the cover site's hostname, a domain and not an IP. It must be one of the server's <code>serverNames</code>.</li>
+<li><code>flow=xtls-rprx-vision</code>: only valid with the TCP (RAW) transport. With <code>type=xhttp</code> or <code>grpc</code> the flow must be empty.</li>
+<li><code>fp</code>: the uTLS fingerprint the client imitates. REALITY clients need one; <code>chrome</code> is the usual choice.</li>
+<li><code>encryption</code>: <code>none</code> for classic VLESS. Recent Xray versions also accept an <code>mlkem768x25519plus...</code> value when the server enables VLESS Encryption.</li>
+</ul>
+<p>The tool cannot see the server side: a link that passes every check can still fail if the server's <code>shortIds</code>, <code>serverNames</code> or private key do not match, or if UDP/TCP 443 is blocked on the way.</p>
+
+<h2>Build the link instead of debugging it</h2>
+<p>The free <a href="https://www.vpnsmith.com/en/tools/vless-reality-config-generator?ref=gh-reality-link-checker">VLESS + REALITY config generator</a> on VPNSmith creates a matching server config, client config and share link from the same keys, so the fields above cannot drift apart. For commented server and client files tested with Xray-core, plus a troubleshooting checklist, there is a paid <a href="https://packs.vpnsmith.com/vless-reality-config-pack?src=gh-reality-link-checker">VLESS + REALITY config pack</a> (4.90 EUR, one payment).</p>
+
+<footer>Source and issues: <a href="https://github.com/ricco020/vless-reality-link-checker">github.com/ricco020/vless-reality-link-checker</a>. MIT licence. Field names follow the vless:// share link format read by v2rayN, v2rayNG and other Xray clients.</footer>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function b64urlLen(s){try{const t=s.replace(/-/g,'+').replace(/_/g,'/');const p=t+'='.repeat((4-t.length%4)%4);return atob(p).length}catch(e){return -1}}
+const UUIDRE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function check(raw){
+ raw=raw.trim();const v=[];
+ if(!/^vless:\/\//i.test(raw)) return {err:'The link must start with vless://'};
+ const m=raw.match(/^vless:\/\/([^@]+)@(\[[^\]]+\]|[^:\/?#]+):(\d+)\/?(\?[^#]*)?(#.*)?$/i);
+ if(!m) return {err:'Could not split the link into id@host:port?params#name. Check for spaces or a missing port.'};
+ const id=decodeURIComponent(m[1]),host=m[2].replace(/^\[|\]$/g,''),port=+m[3];
+ const q=new URLSearchParams((m[4]||'').slice(1));const name=m[5]?decodeURIComponent(m[5].slice(1)):'';
+ const g=k=>q.get(k);const P={};for(const [k,val] of q) P[k]=val;
+ const add=(c,t)=>v.push([c,t]);
+ if(UUIDRE.test(id)) add('ok','id is a valid UUID.');
+ else if(new TextEncoder().encode(id).length<=30) add('warn','id is not a UUID. Xray accepts a 1 to 30 byte string and maps it to a UUID, but only if the server uses the same string.');
+ else add('bad','id is neither a UUID nor a string of 30 bytes or less: Xray will reject it.');
+ if(!(port>0&&port<65536)) add('bad','port '+port+' is out of range.');
+ else if(port!==443) add('warn','port '+port+': REALITY imitates a TLS site, and 443 is the port that looks normal to a censor. Other ports work but stand out.');
+ const sec=g('security');
+ if(sec!=='reality'){add('bad','security='+(sec??'(missing)')+': for REALITY it must be security=reality.'+(sec==='tls'&&g('pbk')?' The link carries a pbk, so it was probably meant to be reality.':''))}
+ const enc=g('encryption');
+ if(enc===null||enc==='none') add(enc===null?'warn':'ok',enc===null?'encryption is missing: most clients assume none, set encryption=none to be explicit.':'encryption=none.');
+ else if(/^mlkem768x25519plus/.test(enc)) add('warn','encryption uses VLESS Encryption (ML-KEM). Needs a recent Xray-core on both sides.');
+ else add('bad','encryption='+enc+' is not valid for VLESS (use none).');
+ const type=(g('type')||'tcp').toLowerCase();const flow=g('flow')||'';
+ if(flow){
+  if(!/^xtls-rprx-vision(-udp443)?$/.test(flow)) add('bad','flow='+flow+' is not a current flow. Use xtls-rprx-vision (older xtls-rprx-direct/origin were removed).');
+  else if(type!=='tcp'&&type!=='raw') add('bad','flow='+flow+' with type='+type+': Vision only works over the TCP (RAW) transport. Remove flow or switch to type=tcp.');
+  else add('ok','flow='+flow+' over TCP.');
+ } else if(type==='tcp'||type==='raw') add('warn','No flow over TCP. It works, but REALITY setups normally use flow=xtls-rprx-vision; the server and the client must agree.');
+ const pbk=g('pbk');
+ if(sec==='reality'){
+  if(!pbk) add('bad','pbk (public key) is missing: a REALITY client cannot connect without it.');
+  else if(!/^[A-Za-z0-9_-]+$/.test(pbk)) add('bad','pbk contains characters outside base64url (A-Z a-z 0-9 - _). A + or / or = suggests it was converted or URL-mangled.');
+  else if(pbk.length!==43||b64urlLen(pbk)!==32) add('bad','pbk is '+pbk.length+' characters ('+b64urlLen(pbk)+' bytes decoded). An X25519 public key is 43 characters, 32 bytes. Copy it again from "xray x25519".');
+  else add('ok','pbk is 43 characters and decodes to 32 bytes.');
+  const sid=g('sid');
+  if(sid===null||sid==='') add('warn','sid is empty: only works if the server shortIds list contains "".');
+  else if(!/^[0-9a-fA-F]+$/.test(sid)) add('bad','sid='+sid+' is not hexadecimal.');
+  else if(sid.length%2) add('bad','sid has '+sid.length+' hex digits: it must be an even number (whole bytes).');
+  else if(sid.length>16) add('bad','sid has '+sid.length+' hex digits: the maximum is 16.');
+  else add('ok','sid is '+sid.length+' hex digits.');
+  const sni=g('sni');
+  if(!sni) add('bad','sni is missing: REALITY needs the cover site hostname.');
+  else if(/^\d{1,3}(\.\d{1,3}){3}$/.test(sni)||sni.includes(':')) add('bad','sni is an IP address. It must be the hostname of the cover site listed in the server serverNames.');
+  else if(sni===host) add('warn','sni equals the server address. With REALITY the sni is usually a third-party site you imitate, not your own domain; check it matches serverNames.');
+  else add('ok','sni='+sni+'. It must also appear in the server serverNames.');
+  const fp=g('fp');
+  const fps=['chrome','firefox','safari','ios','android','edge','360','qq','random','randomized'];
+  if(!fp) add('bad','fp is missing: REALITY clients need a uTLS fingerprint (chrome is the usual value).');
+  else if(!fps.includes(fp)) add('warn','fp='+fp+' is not one of the common values ('+fps.join(', ')+').');
+  else add('ok','fp='+fp+'.');
+  const spx=g('spx');if(spx&&!spx.startsWith('/')) add('warn','spx (spiderX) should start with /.');
+ }
+ if(!['tcp','raw','xhttp','grpc','ws','httpupgrade','kcp','h2','http'].includes(type)) add('warn','type='+type+' is not a known Xray transport.');
+ if(sec==='reality'&&['ws','httpupgrade','kcp'].includes(type)) add('bad','type='+type+' cannot carry REALITY. Use tcp, xhttp or grpc.');
+ const out={protocol:'vless',tag:name||'reality-out',settings:{vnext:[{address:host,port:port,users:[{id:id,encryption:enc||'none',...(flow?{flow}:{})}]}]},streamSettings:{network:type==='tcp'?'raw':type,security:sec||'none',...(sec==='reality'?{realitySettings:{serverName:g('sni')||'',fingerprint:g('fp')||'chrome',publicKey:pbk||'',shortId:g('sid')||'',...(g('spx')?{spiderX:g('spx')}:{})}}:{})}};
+ if(type==='xhttp'&&g('path')) out.streamSettings.xhttpSettings={path:g('path')};
+ if(type==='grpc'&&g('serviceName')) out.streamSettings.grpcSettings={serviceName:g('serviceName')};
+ return {id,host,port,name,P,v,out};
+}
+function render(){
+ const r=check($('#link').value);const o=$('#out');
+ if(r.err){o.innerHTML='<ul class="v"><li class="bad"><b>ERROR</b> '+esc(r.err)+'</li></ul>';return}
+ const bad=r.v.filter(x=>x[0]==='bad').length;
+ let h='<h2>'+(bad?bad+' problem'+(bad>1?'s':'')+' found':'No blocking problem in the link')+'</h2><ul class="v">';
+ for(const [c,t] of r.v) h+='<li class="'+c+'"><b>'+(c==='ok'?'OK':c==='warn'?'CHECK':'FIX')+'</b> '+esc(t)+'</li>';
+ h+='</ul><h2>Decoded fields</h2><table><tr><th>field</th><th>value</th></tr><tr><td>address</td><td><code>'+esc(r.host)+'</code></td></tr><tr><td>port</td><td><code>'+r.port+'</code></td></tr>';
+ for(const k in r.P) h+='<tr><td>'+esc(k)+'</td><td><code>'+esc(r.P[k])+'</code></td></tr>';
+ if(r.name) h+='<tr><td>name (#)</td><td>'+esc(r.name)+'</td></tr>';
+ h+='</table><h2>Matching Xray outbound</h2><pre>'+esc(JSON.stringify(r.out,null,2))+'</pre><p class="note">Paste it into the outbounds array of an Xray client config. The UUID is your credential: do not post this block publicly.</p>';
+ o.innerHTML=h;
+}
+$('#go').onclick=render;
+$('#demo').onclick=()=>{$('#link').value='vless://5783a3e7-e373-51cd-8642-c83782b807c5@203.0.113.10:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=chrome&pbk=Z84J2IelR9ch3k8VtlVhhs5ycBUlXA7wHBWcBLaW3oM&sid=6ba8517&type=grpc#demo-with-2-errors';render()};
+</script>
+</body>
+</html>
